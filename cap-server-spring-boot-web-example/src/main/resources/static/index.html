@@ -87,7 +87,7 @@
     <pre id="result" class="display-box">这里将显示验证服务器的响应结果。</pre>
 </div>
 
-<script src="https://cdn.jsdelivr.net/npm/@cap.js/widget@0.1.25"></script>
+<script src="https://cdn.jsdelivr.net/npm/@cap.js/widget@0.1.56"></script>
 
 <script>
     const widget = document.querySelector("#cap");
@@ -121,31 +121,20 @@
             });
     }
 
-    // 监听 'solve' 事件
     widget.addEventListener("solve", function (e) {
         const token = e.detail.token;
         console.log('收到 Token (来自 solve 事件):', token);
-
-        // 1. 在页面上打印出获取到的 Token
         tokenDisplay.textContent = token;
-
-        // 2. 自动填充到输入框中
-        tokenInput.value = token; // <-- 这行代码实现了自动填充功能
-
-        // 3. 自动触发验证
+        tokenInput.value = token;
         verifyToken(token);
     });
 
-    // 监听按钮的点击事件，用于手动触发
     verifyButton.addEventListener("click", function () {
         const tokenFromInput = tokenInput.value;
         console.log('点击手动验证，使用的 Token:', tokenFromInput);
-
-        // 如果是手动触发，也更新一下展示区的 Token，让用户知道当前验证的是哪个
         if(tokenFromInput){
             tokenDisplay.textContent = `(手动输入) ${tokenFromInput}`;
         }
-
         verifyToken(tokenFromInput);
     });
 </script>
