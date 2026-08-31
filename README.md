@@ -1,95 +1,70 @@
 ## What is Cap Server Java?
 
-Cap Server Java is the server component of the open-source project [Cap](https://github.com/tiagorangel1/cap). As you can see, this is a Java version.
+Cap Server Java is a Java server implementation for the open-source [Cap](https://github.com/tiagozip/cap) CAPTCHA project.
 
-The code references the built-in server implementation of [Cap](https://github.com/tiagorangel1/cap) and provides a `CapServer` instance to expose services externally. It implements three methods in total:
+It exposes a `CapServer` instance with three main operations:
 
 1. `createChallenge`: Creates a challenge.
-2. `redeemChallenge`: Redeems the challenge and returns a temporary credential.
+2. `redeemChallenge`: Redeems a solved challenge and returns a temporary credential.
 3. `validateToken`: Validates the temporary credential.
 
 ## Features
 
-- Provides the `cap-server-spring-boot-starter` Spring Boot starter for out-of-the-box use.
-- Extends functionality with Redis-based caching for challenges and temporary access credentials.
+- Spring Boot integration through `cap-server-spring-boot-starter`.
+- In-memory and Redis storage for verification tokens and challenge replay-protection nonces.
+- Default challenge/redeem flow compatible with Cap `0.1.56` format-1.
 
 ## Changelog
+
+**Development**
+
+- Adapt Cap `0.1.56` format-1 challenge/redeem protocol.
+- Challenge state is now encoded in an HS256 JWT instead of being stored server-side.
+- Add one-time challenge redemption through nonce consumption.
+- Add required `cap.server.secret` configuration (minimum 16 bytes).
+- Upgrade the example widget to `@cap.js/widget@0.1.56`.
+
+> Cap 0.1.56 format-2 features (RSW / instrumentation) are optional extensions and are not implemented in this change. The default format-1 widget flow is supported.
 
 **0.2.0**
 
 - Issues #2
-- Support for [cap 0.1.25](https://github.com/tiagorangel1/cap/tree/widget%400.1.25)
+- Support Cap 0.1.25.
 
-## Structure Overview
+## Structure
 
 ```shell
-cap-server-java  
-├── cap-server-bom                          BOM dependency management  
-├── cap-server-core                         Core implementation  
-├── cap-server-redis-spring-boot-starter    Redis Spring Boot starter  
-├── cap-server-redis-store                  Redis storage extension  
-├── cap-server-spring-boot-starter          Cap Server Spring Boot starter  
-└── cap-server-spring-boot-web-example      Usage example  
-```  
+cap-server-java
+├── cap-server-bom                          BOM dependency management
+├── cap-server-core                         Core implementation
+├── cap-server-redis-spring-boot-starter    Redis Spring Boot starter
+├── cap-server-redis-store                  Redis storage extension
+├── cap-server-spring-boot-starter          Cap Server Spring Boot starter
+└── cap-server-spring-boot-web-example      Usage example
+```
 
-## Usage Example
+## Usage
 
-#### Running
+Run `cap-server-spring-boot-web-example`. By default it listens on port `8080`; open `http://localhost:8080/api/index.html` after startup.
 
-Run the `cap-server-spring-boot-web-example` module.
+### Configuration
 
-You can run the `cap-server-spring-boot-web-example` module on your computer. By default, it will listen on port `8080`.
+```yaml
+cap:
+  server:
+    # Required. At least 16 bytes. Use a high-entropy value in production and keep it identical across instances.
+    secret: "change-this-to-a-random-secret"
+    challenge-count: 50
+    challenge-size: 32
+    challenge-difficulty: 4
+    challenge-expires-ms: 600000
+    token-expires-ms: 1200000
+    id-size: 16
+    token-key-splitter: ":"
+```
 
-When you see `Started CapServerWebApplication` printed in the console, it means you can access `http://localhost:8080/api/index.html` to test whether **Cap Server Java** is running properly.
+All properties except `secret` keep their existing defaults.
 
-![Running Effect](docs/pic/img.png)
+### Redis
 
-#### Integrating Redis
-
-You need to uncomment the following section in **cap-server-java/cap-server-spring-boot-web-example/pom.xml**:
-
-```xml  
-        <!-- cap redis store starter -->  
-<!--        <dependency>-->  
-<!--            <groupId>top.wuhunyu.cap.server</groupId>-->  
-<!--            <artifactId>cap-server-redis-spring-boot-starter</artifactId>-->  
-<!--            <version>${cap-server.version}</version>-->  
-<!--        </dependency>-->  
-```  
-
-Then, modify the Redis configuration in **cap-server-java/cap-server-spring-boot-web-example/src/main/resources/redisson.yml** to your own settings.
-
-Restart the application afterward.
-
-#### Modifying Configuration
-
-You can also adjust some configurations, such as **challenge count** and **challenge difficulty**.
-
-Modify the following YAML configuration:
-
-```yaml  
-cap:  
-  server:  
-    # Challenge count  
-    challenge-count: 50  
-    # Challenge size  
-    challenge-size: 32  
-    # Challenge difficulty  
-    challenge-difficulty: 4  
-    # Challenge expiration time (in milliseconds)  
-    challenge-expires-ms: 600000  
-    # Token expiration time (in milliseconds)  
-    token-expires-ms: 1200000  
-    # ID size  
-    id-size: 16  
-    # Token delimiter (usually ":", no need to modify)  
-    token-key-splitter: ":"  
-```  
-
-Each time the project starts, these configuration details will be printed:
-
-```shell  
-2025-06-17 19:10:19.714 [main] DEBUG t.w.c.server.autoconfigure.CapServerAutoConfigure - Cap property configuration: {tokenExpiresMs=1200000, challengeSize=32, idSize=16, challengeCount=50, challengeExpiresMs=600000, tokenKeySplitter=:, challengeDifficulty=4}  
-```  
-
-> Note: However, modifying these configurations is not recommended. You can either keep the above settings unchanged or ignore them entirely. If you do not actively configure these properties, default values will be applied.
+Enable `cap-server-redis-spring-boot-starter` in the example module and update `src/main/resources/redisson.yml` with your Redis connection settings.
