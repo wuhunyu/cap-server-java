@@ -1,95 +1,70 @@
 ## 什么是 Cap Server Java?
 
-Cap Server Java 是开源项目 [Cap](https://github.com/tiagorangel1/cap) 的 server，如你所见，这是一个 java 的版本。
+Cap Server Java 是开源项目 [Cap](https://github.com/tiagozip/cap) 的 Java 服务端实现。
 
-代码参考了 [Cap](https://github.com/tiagorangel1/cap) 内置的 server 实现，提供了一个 CapServer 实例对外暴露服务，一共实现了三个方法
+项目提供 `CapServer` 实例，对外暴露三个主要方法：
 
-1. createChallenge：创建一个挑战
-2. redeemChallenge：兑换挑战并返回一个临时凭证
-3. validateToken：验证临时凭证
+1. `createChallenge`：创建挑战
+2. `redeemChallenge`：兑换挑战并返回临时凭证
+3. `validateToken`：验证临时凭证
 
 ## 特点
 
-- 提供  `cap-server-spring-boot-starter`  spring boot 启动器，开箱即用
-- 扩展实现了基于 redis 缓存挑战以及临时访问凭证
+- 提供 `cap-server-spring-boot-starter` Spring Boot 启动器
+- 支持内存与 Redis 存储临时凭证和 challenge 防重放 nonce
+- 默认 challenge/redeem 协议兼容 Cap `0.1.56` format-1
 
 ## 更新列表
+
+**开发版本**
+
+- 适配 [cap 0.1.56](https://github.com/tiagozip/cap/tree/widget%400.1.56) 的 format-1 challenge/redeem 协议
+- challenge 改为 HS256 JWT，无需服务端保存 challenge 本体
+- 增加 challenge token nonce 防重放
+- 增加 `cap.server.secret`，至少 16 字节
+- 示例 Widget 升级至 `@cap.js/widget@0.1.56`
+
+> Cap 0.1.56 新增的 format-2（RSW / instrumentation）属于可选扩展协议，本次适配暂未实现；默认 format-1 Widget 流程可正常使用。
 
 **0.2.0**
 
 - Issues #2
-- 适配 [cap 0.1.25](https://github.com/tiagorangel1/cap/tree/widget%400.1.25)
+- 适配 cap 0.1.25
 
 ## 结构介绍
 
 ```shell
 cap-server-java
 ├── cap-server-bom                          bom 依赖管理
-├── cap-server-core			                核心实现
-├── cap-server-redis-spring-boot-starter	redis spring boot 启动器
-├── cap-server-redis-store			        redis 存储扩展
-├── cap-server-spring-boot-starter			cap server spring boot 启动器
-└── cap-server-spring-boot-web-example	    使用案例
+├── cap-server-core                         核心实现
+├── cap-server-redis-spring-boot-starter    redis spring boot 启动器
+├── cap-server-redis-store                  redis 存储扩展
+├── cap-server-spring-boot-starter          cap server spring boot 启动器
+└── cap-server-spring-boot-web-example      使用案例
 ```
 
 ## 使用案例
 
-#### 运行
+运行 `cap-server-spring-boot-web-example` 模块，默认监听 `8080` 端口。启动后访问 `http://localhost:8080/api/index.html`。
 
-`cap-server-spring-boot-web-example` 模块
-
-你可以在你的电脑上运行 `cap-server-spring-boot-web-example` 模块，默认它将监听 `8080` 端口
-
-当你在控制台看见 `Started CapServerWebApplication` 被输出时，意味着你能访问 `http://localhost:8080/api/index.html` 去测试 **Cap Server Java** 能否正常运行
-
-![运行效果](docs/pic/img.png)
-
-#### 接入 redis
-
-你需要将 **cap-server-java/cap-server-spring-boot-web-example/pom.xml** 的注释解开
-
-```xml
-        <!-- cap redis store starter -->
-<!--        <dependency>-->
-<!--            <groupId>top.wuhunyu.cap.server</groupId>-->
-<!--            <artifactId>cap-server-redis-spring-boot-starter</artifactId>-->
-<!--            <version>${cap-server.version}</version>-->
-<!--        </dependency>-->
-```
-
-然后修改 **cap-server-java/cap-server-spring-boot-web-example/src/main/resources/redisson.yml** 中的 redis 配置为你自己的
-
-重新启动即可
-
-#### 修改配置
-
-你也能修改一部分配置，比如**挑战数量**，**挑战难度**
-
-通过修改如下 yaml 配置即可
+### 配置
 
 ```yaml
 cap:
   server:
-    # 挑战数量
+    # 必填。用于 challenge JWT 签名，至少 16 字节；生产环境请使用高熵随机值并在多实例间保持一致
+    secret: "change-this-to-a-random-secret"
     challenge-count: 50
-    # 挑战大小
     challenge-size: 32
-    # 挑战难度
     challenge-difficulty: 4
-    # 挑战过期时间，单位：毫秒
     challenge-expires-ms: 600000
-    # token 过期时间，单位：毫秒
     token-expires-ms: 1200000
-    # id 大小
     id-size: 16
-    # token 分隔符，一般为:，不需要修改
     token-key-splitter: ":"
 ```
 
-每次项目启动时，都会打印这些配置信息
+除 `secret` 外，其余配置未设置时均使用默认值。
 
-```shell
-2025-06-17 19:10:19.714 [main] DEBUG t.w.c.server.autoconfigure.CapServerAutoConfigure - cap 属性配置: {tokenExpiresMs=1200000, challengeSize=32, idSize=16, challengeCount=50, challengeExpiresMs=600000, tokenKeySplitter=:, challengeDifficulty=4}
-```
+### 接入 Redis
 
-> 注意：但这部分配置不建议修改，你可以保持上面的配置不变，也可以完全不管它们。如果你没有主动配置这些属性，将会有默认值来填补它们
+在 `cap-server-spring-boot-web-example/pom.xml` 中启用 `cap-server-redis-spring-boot-starter`，并修改 `src/main/resources/redisson.yml` 为实际 Redis 配置即可。

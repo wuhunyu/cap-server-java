@@ -12,6 +12,7 @@ import top.wuhunyu.cap.server.core.handler.DateHandler;
 import top.wuhunyu.cap.server.core.properties.CapProperties;
 import top.wuhunyu.cap.server.core.store.CapStore;
 import top.wuhunyu.cap.server.core.store.InMemoryStore;
+import top.wuhunyu.cap.server.core.utils.CryptoUtil;
 
 import java.util.Map;
 import java.util.Optional;
@@ -36,61 +37,43 @@ public class CapServerAutoConfigure {
 
     @Bean("capProperties")
     @ConditionalOnMissingBean(CapProperties.class)
-    public CapProperties capProperties(Environment environment) {
-        // 绑定属性
+    public CapProperties capProperties(final Environment environment) {
         final var capProperties = Binder.get(environment)
                 .bind("cap.server", CapProperties.class)
-                .orElseGet(() -> {
-                    return CapProperties.builder()
-                            .challengeCount(DEFAULT_CHALLENGE_COUNT)
-                            .challengeSize(DEFAULT_CHALLENGE_SIZE)
-                            .challengeDifficulty(DEFAULT_CHALLENGE_DIFFICULTY)
-                            .challengeExpiresMs(DEFAULT_CHALLENGE_EXPIRES_MS)
-                            .tokenExpiresMs(DEFAULT_TOKEN_EXPIRES_MS)
-                            .idSize(DEFAULT_ID_SIZE)
-                            .tokenKeySplitter(DEFAULT_TOKEN_KEY_SPLITTER)
-                            .build();
-                });
-        // 填充默认值
+                .orElseGet(() -> CapProperties.builder()
+                        .challengeCount(DEFAULT_CHALLENGE_COUNT)
+                        .challengeSize(DEFAULT_CHALLENGE_SIZE)
+                        .challengeDifficulty(DEFAULT_CHALLENGE_DIFFICULTY)
+                        .challengeExpiresMs(DEFAULT_CHALLENGE_EXPIRES_MS)
+                        .tokenExpiresMs(DEFAULT_TOKEN_EXPIRES_MS)
+                        .idSize(DEFAULT_ID_SIZE)
+                        .tokenKeySplitter(DEFAULT_TOKEN_KEY_SPLITTER)
+                        .build());
         this.fillDefault(capProperties);
-        // 打印属性配置
+        CryptoUtil.validateSecret(capProperties.getSecret());
         this.logCapProperties(capProperties);
         return capProperties;
     }
 
-    private void fillDefault(CapProperties capProperties) {
-        capProperties.setChallengeCount(
-                Optional.ofNullable(capProperties.getChallengeCount())
-                        .orElse(DEFAULT_CHALLENGE_COUNT)
-        );
-        capProperties.setChallengeSize(
-                Optional.ofNullable(capProperties.getChallengeSize())
-                        .orElse(DEFAULT_CHALLENGE_SIZE)
-        );
-        capProperties.setChallengeDifficulty(
-                Optional.ofNullable(capProperties.getChallengeDifficulty())
-                        .orElse(DEFAULT_CHALLENGE_DIFFICULTY)
-        );
-        capProperties.setChallengeExpiresMs(
-                Optional.ofNullable(capProperties.getChallengeExpiresMs())
-                        .orElse(DEFAULT_CHALLENGE_EXPIRES_MS)
-        );
-        capProperties.setTokenExpiresMs(
-                Optional.ofNullable(capProperties.getTokenExpiresMs())
-                        .orElse(DEFAULT_TOKEN_EXPIRES_MS)
-        );
-        capProperties.setIdSize(
-                Optional.ofNullable(capProperties.getIdSize())
-                        .orElse(DEFAULT_ID_SIZE)
-        );
-        capProperties.setTokenKeySplitter(
-                Optional.ofNullable(capProperties.getTokenKeySplitter())
-                        .filter(tokenKeySplitter -> !tokenKeySplitter.isBlank())
-                        .orElse(DEFAULT_TOKEN_KEY_SPLITTER)
-        );
+    private void fillDefault(final CapProperties capProperties) {
+        capProperties.setChallengeCount(Optional.ofNullable(capProperties.getChallengeCount())
+                .orElse(DEFAULT_CHALLENGE_COUNT));
+        capProperties.setChallengeSize(Optional.ofNullable(capProperties.getChallengeSize())
+                .orElse(DEFAULT_CHALLENGE_SIZE));
+        capProperties.setChallengeDifficulty(Optional.ofNullable(capProperties.getChallengeDifficulty())
+                .orElse(DEFAULT_CHALLENGE_DIFFICULTY));
+        capProperties.setChallengeExpiresMs(Optional.ofNullable(capProperties.getChallengeExpiresMs())
+                .orElse(DEFAULT_CHALLENGE_EXPIRES_MS));
+        capProperties.setTokenExpiresMs(Optional.ofNullable(capProperties.getTokenExpiresMs())
+                .orElse(DEFAULT_TOKEN_EXPIRES_MS));
+        capProperties.setIdSize(Optional.ofNullable(capProperties.getIdSize())
+                .orElse(DEFAULT_ID_SIZE));
+        capProperties.setTokenKeySplitter(Optional.ofNullable(capProperties.getTokenKeySplitter())
+                .filter(tokenKeySplitter -> !tokenKeySplitter.isBlank())
+                .orElse(DEFAULT_TOKEN_KEY_SPLITTER));
     }
 
-    private void logCapProperties(CapProperties capProperties) {
+    private void logCapProperties(final CapProperties capProperties) {
         if (log.isDebugEnabled()) {
             final var capPropertiesMap = Map.of(
                     "challengeCount", capProperties.getChallengeCount(),
@@ -110,23 +93,23 @@ public class CapServerAutoConfigure {
             "top.wuhunyu.cap.server.extra.store.RedisStore"
     })
     @ConditionalOnMissingBean(name = "capStore")
-    public CapStore capStore(DateHandler dateHandler) {
+    public CapStore capStore(final DateHandler dateHandler) {
         return new InMemoryStore(dateHandler);
     }
 
     @Bean("capHandler")
     @ConditionalOnMissingBean(CapHandler.class)
     public CapHandler capHandler(
-            CapProperties capProperties,
-            CapStore capStore,
-            DateHandler dateHandler
+            final CapProperties capProperties,
+            final CapStore capStore,
+            final DateHandler dateHandler
     ) {
         return new CapHandler(capProperties, capStore, dateHandler);
     }
 
     @Bean("capServer")
     @ConditionalOnMissingBean(CapServer.class)
-    public CapServer capServer(CapHandler capHandler) {
+    public CapServer capServer(final CapHandler capHandler) {
         return new CapServer(capHandler);
     }
 

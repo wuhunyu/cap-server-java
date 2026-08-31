@@ -7,17 +7,14 @@ import top.wuhunyu.cap.server.core.model.ChallengeDetail;
 import top.wuhunyu.cap.server.core.model.Token;
 import top.wuhunyu.cap.server.core.properties.CapProperties;
 import top.wuhunyu.cap.server.core.store.CapStore;
+import top.wuhunyu.cap.server.core.utils.CryptoUtil;
+import top.wuhunyu.cap.server.core.utils.RandomUtil;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import java.security.SecureRandom;
+import java.time.Instant;
 import java.time.temporal.ChronoUnit;
-import java.util.AbstractMap;
+import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Objects;
-import java.util.UUID;
-import java.util.stream.IntStream;
+import java.util.regex.Pattern;
 
 /**
  * cap 处理器
@@ -29,10 +26,11 @@ import java.util.stream.IntStream;
 @RequiredArgsConstructor
 public class CapHandler {
 
-    // 十六进制字符串
-    public static final String HEX_STR = "0123456789abcdef";
+    private static final int MAX_CHALLENGE_COUNT = 1000;
 
-    private static final SecureRandom SECURE_RANDOM = new SecureRandom();
+    private static final int MAX_CHALLENGE_SIZE = 256;
+
+    private static final int MAX_CHALLENGE_DIFFICULTY = 16;
 
     private final CapProperties capProperties;
 
@@ -40,21 +38,24 @@ public class CapHandler {
 
     private final DateHandler dateHandler;
 
-    public Challenge createChallenge() throws ChallengeStoreException {
+    public Challenge createChallenge() {
         final var challengeCount = capProperties.getChallengeCount();
         final var challengeSize = capProperties.getChallengeSize();
         final var challengeDifficulty = capProperties.getChallengeDifficulty();
-        final var challengeExpiresMs = capProperties.getChallengeExpiresMs();
+        this.validateChallengeProperties(challengeCount, challengeSize, challengeDifficulty);
 
-        // 生成 token
-        final var token = UUID.randomUUID().toString().replace("-", "");
+        final var now = dateHandler.now();
+        final var expires = now.plus(capProperties.getChallengeExpiresMs(), ChronoUnit.MILLIS);
+        final var payload = new LinkedHashMap<String, Object>();
+        payload.put("n", CryptoUtil.randomHex(25));
+        payload.put("c", challengeCount);
+        payload.put("s", challengeSize);
+        payload.put("d", challengeDifficulty);
+        payload.put("exp", expires.toEpochMilli());
+        payload.put("iat", now.toEpochMilli());
 
-        // 挑战过期时间
-        final var expires = dateHandler.now()
-                .plus(challengeExpiresMs, ChronoUnit.MILLIS);
-
-        // 构建挑战对象
-        final var challenge = Challenge.builder()
+        final var token = CryptoUtil.jwtSign(payload, capProperties.getSecret());
+        return Challenge.builder()
                 .challenge(ChallengeDetail.builder()
                         .c(challengeCount)
                         .s(challengeSize)
@@ -63,156 +64,138 @@ public class CapHandler {
                 .token(token)
                 .expires(expires)
                 .build();
-
-        // 存储挑战
-        if (!capStore.putChallenge(
-                token,
-                challenge
-        )) {
-            throw new ChallengeStoreException("Storage challenge failed, please try again later.");
-        }
-
-        return challenge;
     }
 
     public Token redeemChallenge(
-            String token,
-            List<Long> solutions
+            final String token,
+            final List<Long> solutions
     ) throws IllegalArgumentException, IllegalStateException, ChallengeStoreException {
-        if (isBlank(token) || solutions == null || solutions.isEmpty()) {
+        if (isBlank(token) || solutions == null) {
             throw new IllegalArgumentException("Invalid body");
         }
-        // 当前日期时间
-        final var now = dateHandler.now();
 
-        // 移除 token
-        final var challenge = capStore.removeChallenge(token);
-        if (Objects.isNull(challenge) || !challenge.getExpires().isAfter(now)) {
+        final var payload = CryptoUtil.jwtVerify(token, capProperties.getSecret());
+        if (payload == null) {
+            throw new IllegalStateException("Invalid challenge token");
+        }
+
+        final var now = dateHandler.now();
+        final var expiresMs = this.longValue(payload.get("exp"));
+        if (expiresMs == null || expiresMs < now.toEpochMilli()) {
             throw new IllegalStateException("Challenge expired");
         }
 
-        // 生成挑战
-        final var c = challenge.getChallenge().getC();
-        final var s = challenge.getChallenge().getS();
-        final var d = challenge.getChallenge().getD();
-        if (solutions.size() != c) {
-            throw new IllegalArgumentException("Solution not enough");
+        final var challengeCount = this.integerValue(payload.get("c"));
+        final var challengeSize = this.integerValue(payload.get("s"));
+        final var challengeDifficulty = this.integerValue(payload.get("d"));
+        try {
+            this.validateChallengeProperties(challengeCount, challengeSize, challengeDifficulty);
+        } catch (IllegalArgumentException e) {
+            throw new IllegalStateException("Invalid challenge token", e);
         }
-        final var challenges = IntStream.range(1, c + 1)
-                .boxed()
-                .map(i ->
-                        new AbstractMap.SimpleImmutableEntry<>(
-                                top.wuhunyu.cap.server.core.utils.RandomUtil.prng(
-                                        String.format("%s%d", token, i),
-                                        s
-                                ),
-                                top.wuhunyu.cap.server.core.utils.RandomUtil.prng(
-                                        String.format("%s%dd", token, i),
-                                        d
-                                )
-                        ))
-                .toList();
 
-        // 验证计算结果是否有效
-        final var n = challenges.size();
-        var isValid = true;
-        for (var i = 0; i < n; i++) {
+        if (solutions.size() != challengeCount) {
+            throw new IllegalArgumentException("Invalid solutions");
+        }
+
+        final var tokenFnv = RandomUtil.fnv1a(token);
+        for (var i = 0; i < challengeCount; i++) {
             final var solution = solutions.get(i);
-            if (solution == 0) {
-                isValid = false;
-                break;
+            if (solution == null) {
+                throw new IllegalArgumentException("Invalid solutions");
             }
 
-            final var pair = challenges.get(i);
-            final var salt = pair.getKey();
-            final var target = pair.getValue();
-            if (!sha256Hex(salt + solution)
-                    .startsWith(target)) {
-                isValid = false;
-                break;
+            final var index = String.valueOf(i + 1);
+            final var saltSeed = RandomUtil.fnv1aResume(tokenFnv, index);
+            final var targetSeed = RandomUtil.fnv1aResume(saltSeed, "d");
+            final var salt = RandomUtil.prngFromHash(saltSeed, challengeSize);
+            final var target = RandomUtil.prngFromHash(targetSeed, challengeDifficulty);
+            if (!CryptoUtil.sha256Hex(salt + solution).startsWith(target)) {
+                throw new IllegalStateException("Invalid solution");
             }
         }
 
-        if (!isValid) {
-            throw new IllegalStateException("Invalid solution");
+        final var signature = CryptoUtil.jwtSignatureHex(token);
+        if (signature == null) {
+            throw new IllegalStateException("Invalid challenge token");
+        }
+        if (!capStore.consumeNonce(signature, Instant.ofEpochMilli(expiresMs))) {
+            throw new IllegalStateException("Challenge already redeemed");
         }
 
-        // 保存 token，用于后续验证
-        final var verToken = UUID.randomUUID().toString().replace("-", "");
-        final var expires = now.plus(capProperties.getTokenExpiresMs(), ChronoUnit.MILLIS);
-        final var hash = sha256Hex(verToken);
-        final var id = randomString(HEX_STR, ((int) capProperties.getIdSize().longValue()));
-        if (!capStore.putToken(
-                this.makeupToken(id, hash),
-                expires
-        )) {
+        final var verToken = CryptoUtil.randomHex(15);
+        final var tokenExpires = now.plus(capProperties.getTokenExpiresMs(), ChronoUnit.MILLIS);
+        final var hash = CryptoUtil.sha256Hex(verToken);
+        final var id = this.randomHexString(Math.toIntExact(capProperties.getIdSize()));
+        if (!capStore.putToken(this.makeupToken(id, hash), tokenExpires)) {
             throw new ChallengeStoreException("Storage token failed, please try again later.");
         }
 
-        // 构造验证凭证
         return Token.builder()
                 .token(this.makeupVerToken(id, verToken))
-                .expires(expires)
+                .expires(tokenExpires)
                 .build();
     }
 
-    private String makeupToken(String id, String hash) {
-        return String.format("%s%s%s", id, capProperties.getTokenKeySplitter(), hash);
-    }
-
-    private String makeupVerToken(String id, String verToken) {
-        return String.format("%s%s%s", id, capProperties.getTokenKeySplitter(), verToken);
-    }
-
-    public Boolean validateToken(
-            String tokenStr
-    ) throws IllegalArgumentException {
-        if (isBlank(tokenStr) ||
-                !tokenStr.contains(capProperties.getTokenKeySplitter())) {
+    public Boolean validateToken(final String tokenStr) throws IllegalArgumentException {
+        if (isBlank(tokenStr) || !tokenStr.contains(capProperties.getTokenKeySplitter())) {
             throw new IllegalArgumentException("Invalid body");
         }
 
-        // 当前日期时间
-        final var now = dateHandler.now();
+        final var splits = tokenStr.split(Pattern.quote(capProperties.getTokenKeySplitter()), 2);
+        if (splits.length != 2 || isBlank(splits[0]) || isBlank(splits[1])) {
+            throw new IllegalArgumentException("Invalid body");
+        }
 
-        // 提取 id 和 verToken
-        final var splits = tokenStr.split(capProperties.getTokenKeySplitter(), 2);
-        final var id = splits[0];
-        final var verToken = splits[1];
-        final var hash = sha256Hex(verToken);
-        final var tokenKey = this.makeupToken(id, hash);
-
-        // 取出 token 的过期时间
+        final var hash = CryptoUtil.sha256Hex(splits[1]);
+        final var tokenKey = this.makeupToken(splits[0], hash);
         final var expires = capStore.removeToken(tokenKey);
-        return Objects.nonNull(expires) && !expires.isBefore(now);
+        return expires != null && !expires.isBefore(dateHandler.now());
     }
 
-    private String sha256Hex(String value) {
-        try {
-            final var digest = MessageDigest.getInstance("SHA-256");
-            final var bytes = digest.digest(value.getBytes(StandardCharsets.UTF_8));
-            final var builder = new StringBuilder(bytes.length * 2);
-            for (byte b : bytes) {
-                builder.append(String.format("%02x", b));
-            }
-            return builder.toString();
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException("SHA-256 algorithm is unavailable", e);
+    private String makeupToken(final String id, final String hash) {
+        return String.format("%s%s%s", id, capProperties.getTokenKeySplitter(), hash);
+    }
+
+    private String makeupVerToken(final String id, final String verToken) {
+        return String.format("%s%s%s", id, capProperties.getTokenKeySplitter(), verToken);
+    }
+
+    private String randomHexString(final int length) {
+        if (length <= 0) {
+            throw new IllegalArgumentException("Id size must be greater than 0");
+        }
+        return CryptoUtil.randomHex((length + 1) / 2).substring(0, length);
+    }
+
+    private void validateChallengeProperties(
+            final Integer challengeCount,
+            final Integer challengeSize,
+            final Integer challengeDifficulty
+    ) {
+        if (challengeCount == null || challengeCount < 1 || challengeCount > MAX_CHALLENGE_COUNT ||
+                challengeSize == null || challengeSize < 1 || challengeSize > MAX_CHALLENGE_SIZE ||
+                challengeDifficulty == null || challengeDifficulty < 1 || challengeDifficulty > MAX_CHALLENGE_DIFFICULTY) {
+            throw new IllegalArgumentException("Invalid challenge properties");
         }
     }
 
-    private String randomString(String source, int length) {
-        if (source == null || source.isEmpty() || length <= 0) {
-            throw new IllegalArgumentException("Invalid random string args");
+    private Integer integerValue(final Object value) {
+        if (!(value instanceof Number number)) {
+            return null;
         }
-        final var builder = new StringBuilder(length);
-        for (var i = 0; i < length; i++) {
-            builder.append(source.charAt(SECURE_RANDOM.nextInt(source.length())));
+        final var longValue = number.longValue();
+        if (longValue < Integer.MIN_VALUE || longValue > Integer.MAX_VALUE) {
+            return null;
         }
-        return builder.toString();
+        return (int) longValue;
     }
 
-    private boolean isBlank(String value) {
+    private Long longValue(final Object value) {
+        return value instanceof Number number ? number.longValue() : null;
+    }
+
+    private boolean isBlank(final String value) {
         return value == null || value.isBlank();
     }
 

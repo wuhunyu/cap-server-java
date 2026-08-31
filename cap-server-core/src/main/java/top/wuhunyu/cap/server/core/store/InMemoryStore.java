@@ -22,6 +22,8 @@ public class InMemoryStore implements CapStore {
 
     private final Map<String, Challenge> challengeMap = new ConcurrentHashMap<>();
 
+    private final Map<String, Instant> nonceMap = new ConcurrentHashMap<>();
+
     private final Map<String, Instant> tokenMap = new ConcurrentHashMap<>();
 
     private final DateHandler dateHandler;
@@ -34,7 +36,6 @@ public class InMemoryStore implements CapStore {
     @Override
     public boolean putChallenge(@NonNull final String token, @NonNull final Challenge challenge) {
         this.cleanChallenge(dateHandler.now());
-
         challengeMap.put(token, challenge);
         return true;
     }
@@ -42,7 +43,6 @@ public class InMemoryStore implements CapStore {
     @Override
     public Challenge removeChallenge(@NonNull final String token) {
         this.cleanChallenge(dateHandler.now());
-
         return challengeMap.remove(token);
     }
 
@@ -52,9 +52,14 @@ public class InMemoryStore implements CapStore {
     }
 
     @Override
+    public boolean consumeNonce(@NonNull final String nonce, @NonNull final Instant expires) {
+        this.cleanNonce(dateHandler.now());
+        return nonceMap.putIfAbsent(nonce, expires) == null;
+    }
+
+    @Override
     public boolean putToken(@NonNull final String token, @NonNull final Instant expires) {
         this.cleanToken(dateHandler.now());
-
         tokenMap.put(token, expires);
         return true;
     }
@@ -62,7 +67,6 @@ public class InMemoryStore implements CapStore {
     @Override
     public Instant removeToken(@NonNull final String token) {
         this.cleanToken(dateHandler.now());
-
         return tokenMap.remove(token);
     }
 
@@ -73,39 +77,22 @@ public class InMemoryStore implements CapStore {
 
     @Override
     public void clean() {
-        // 获取当前日期时间
         final var now = dateHandler.now();
-
         this.cleanChallenge(now);
+        this.cleanNonce(now);
         this.cleanToken(now);
     }
 
-    private void cleanChallenge(
-            Instant now
-    ) {
-        final var challengeIterator = challengeMap.entrySet()
-                .iterator();
-        while (challengeIterator.hasNext()) {
-            final var challenge = challengeIterator.next()
-                    .getValue();
-            if (challenge.getExpires().isBefore(now)) {
-                challengeIterator.remove();
-            }
-        }
+    private void cleanChallenge(final Instant now) {
+        challengeMap.entrySet().removeIf(entry -> entry.getValue().getExpires().isBefore(now));
     }
 
-    private void cleanToken(
-            Instant now
-    ) {
-        final var tokenIterator = tokenMap.entrySet()
-                .iterator();
-        while (tokenIterator.hasNext()) {
-            final var expires = tokenIterator.next()
-                    .getValue();
-            if (expires.isBefore(now)) {
-                tokenIterator.remove();
-            }
-        }
+    private void cleanNonce(final Instant now) {
+        nonceMap.entrySet().removeIf(entry -> entry.getValue().isBefore(now));
+    }
+
+    private void cleanToken(final Instant now) {
+        tokenMap.entrySet().removeIf(entry -> entry.getValue().isBefore(now));
     }
 
 }
