@@ -21,6 +21,11 @@ import lombok.extern.slf4j.Slf4j;
 public class CapProperties {
 
     /**
+     * challenge token 签名密钥，至少 16 字节
+     */
+    private String secret;
+
+    /**
      * 挑战数量
      */
     private Integer challengeCount;

@@ -24,6 +24,8 @@ public class RedisStore implements CapStore {
 
     public static final String CHALLENGE_KEY = "cap:challenge:";
 
+    public static final String NONCE_KEY = "cap:nonce:";
+
     public static final String TOKEN_KEY = "cap:token:";
 
     private final RedissonClient redissonClient;
@@ -37,58 +39,46 @@ public class RedisStore implements CapStore {
 
     @Override
     public boolean putChallenge(final String token, final Challenge challenge) {
-        redissonClient.getBucket(
-                        this.makeupChallengeKey(token)
-                )
-                .set(
-                        challenge,
-                        Duration.ofMillis(capProperties.getChallengeExpiresMs())
-                );
+        redissonClient.getBucket(this.makeupChallengeKey(token))
+                .set(challenge, Duration.ofMillis(capProperties.getChallengeExpiresMs()));
         return true;
     }
 
     @Override
     public Challenge removeChallenge(final String token) {
-        return (Challenge) redissonClient.getBucket(
-                        this.makeupChallengeKey(token)
-                )
-                .getAndDelete();
+        return (Challenge) redissonClient.getBucket(this.makeupChallengeKey(token)).getAndDelete();
     }
 
     @Override
     public Challenge getChallenge(final String token) {
-        return (Challenge) redissonClient.getBucket(
-                        this.makeupChallengeKey(token)
-                )
-                .get();
+        return (Challenge) redissonClient.getBucket(this.makeupChallengeKey(token)).get();
+    }
+
+    @Override
+    public boolean consumeNonce(final String nonce, final Instant expires) {
+        final var duration = Duration.between(Instant.now(), expires);
+        if (duration.isNegative() || duration.isZero()) {
+            return false;
+        }
+        return redissonClient.getBucket(this.makeupNonceKey(nonce))
+                .setIfAbsent("1", duration);
     }
 
     @Override
     public boolean putToken(final String token, final Instant expires) {
-        redissonClient.getBucket(
-                        this.makeupTokenKey(token)
-                )
-                .set(
-                        expires,
-                        Duration.ofMillis(capProperties.getTokenExpiresMs())
-                );
+        redissonClient.getBucket(this.makeupTokenKey(token))
+                .set(expires, Duration.ofMillis(capProperties.getTokenExpiresMs()));
         return true;
     }
 
     @Override
     public Instant removeToken(final String token) {
-        return (Instant) redissonClient.getBucket(
-                        this.makeupTokenKey(token)
-                )
-                .getAndDelete();
+        return (Instant) redissonClient.getBucket(this.makeupTokenKey(token)).getAndDelete();
     }
 
     @Override
     public Instant getToken(final String token) {
-        return (Instant) redissonClient.getBucket(
-                        this.makeupTokenKey(token)
-                )
-                .get();
+        return (Instant) redissonClient.getBucket(this.makeupTokenKey(token)).get();
     }
 
     @Override
@@ -97,6 +87,10 @@ public class RedisStore implements CapStore {
 
     private String makeupChallengeKey(final String token) {
         return CHALLENGE_KEY + token;
+    }
+
+    private String makeupNonceKey(final String nonce) {
+        return NONCE_KEY + nonce;
     }
 
     private String makeupTokenKey(final String token) {

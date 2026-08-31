@@ -7,6 +7,8 @@ spring:
 
 cap:
   server:
+    # challenge token 签名密钥，生产环境请替换，至少 16 字节
+    secret: "cap-server-java-example-secret-change-me"
     # 挑战数量
     challenge-count: 50
     # 挑战大小
